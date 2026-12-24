@@ -12,28 +12,24 @@ const server = http.createServer((req, res) => {
 
 const wss = new WebSocket.Server({ server });
 
-let queue = [];
+let queues = { forest: [], port: [] };
 let nextId = 1;
 
-function broadcastToQueue(msg) {
+function broadcastToQueue(map, msg) {
   const data = JSON.stringify(msg);
-  queue.forEach(p => {
+  queues[map].forEach(p => {
     if (p.ws.readyState === WebSocket.OPEN) p.ws.send(data);
   });
 }
 
-function startMatch() {
+function startMatch(map) {
+  const queue = queues[map];
   if (queue.length === 0) return;
 
-  // Берём строго не больше MAX_PLAYERS
   const players = queue.splice(0, Math.min(queue.length, MAX_PLAYERS));
   const realCount = players.length;
   const botsNeeded = MAX_PLAYERS - realCount;
   const matchId = Date.now().toString(36);
-
-  // Сервер сам выбирает карту
-  const maps = ['forest', 'port'];
-  const chosenMap = maps[Math.floor(Math.random() * maps.length)];
 
   const composition = [];
   players.forEach((p, i) => {
@@ -49,7 +45,7 @@ function startMatch() {
     matchId,
     composition,
     bots: botsNeeded,
-    map: chosenMap
+    map: map
   };
 
   players.forEach(p => {
@@ -58,49 +54,52 @@ function startMatch() {
     }
   });
 
-  console.log(`Match ${matchId} started | players: ${realCount} | bots: ${botsNeeded} | map: ${chosenMap}`);
+  console.log(`Match ${matchId} | map: ${map} | players: ${realCount} | bots: ${botsNeeded}`);
 }
 
 setInterval(() => {
-  if (queue.length === 0) return;
-  const oldest = queue[0].joinedAt;
-  if (Date.now() - oldest >= SEARCH_TIME_MS || queue.length >= MAX_PLAYERS) {
-    startMatch();
+  for (const map of ['forest', 'port']) {
+    const q = queues[map];
+    if (q.length === 0) continue;
+    const oldest = q[0].joinedAt;
+    if (Date.now() - oldest >= SEARCH_TIME_MS || q.length >= MAX_PLAYERS) {
+      startMatch(map);
+    }
   }
 }, 500);
 
 wss.on('connection', (ws) => {
   const playerId = nextId++;
   let player = null;
+  let currentMap = null;
 
   ws.on('message', (raw) => {
     try {
       const msg = JSON.parse(raw.toString());
       if (msg.type === 'join_queue') {
-        // Не пускаем больше MAX_PLAYERS в очередь
-        if (queue.length >= MAX_PLAYERS) {
+        const map = msg.map === 'port' ? 'port' : 'forest';
+        if (queues[map].length >= MAX_PLAYERS) {
           ws.send(JSON.stringify({ type: 'queue_full' }));
           return;
         }
         player = { ws, id: playerId, nickname: msg.nickname || `Игрок${playerId}`, joinedAt: Date.now() };
-        queue.push(player);
-        ws.send(JSON.stringify({ type: 'queued', position: queue.length, id: playerId }));
-        broadcastToQueue({ type: 'queue_update', count: Math.min(queue.length, MAX_PLAYERS), max: MAX_PLAYERS });
-        console.log(`Player ${playerId} joined. Queue: ${queue.length}`);
-      } else if (msg.type === 'cancel') {
-        queue = queue.filter(p => p.id !== playerId);
-        broadcastToQueue({ type: 'queue_update', count: Math.min(queue.length, MAX_PLAYERS), max: MAX_PLAYERS });
+        currentMap = map;
+        queues[map].push(player);
+        ws.send(JSON.stringify({ type: 'queued', position: queues[map].length, id: playerId }));
+        broadcastToQueue(map, { type: 'queue_update', count: queues[map].length, max: MAX_PLAYERS, map: map });
+      } else if (msg.type === 'cancel' && currentMap) {
+        queues[currentMap] = queues[currentMap].filter(p => p.id !== playerId);
+        broadcastToQueue(currentMap, { type: 'queue_update', count: queues[currentMap].length, max: MAX_PLAYERS, map: currentMap });
         ws.send(JSON.stringify({ type: 'cancelled' }));
+        currentMap = null;
       }
-    } catch (e) {
-      console.error('Bad message', e);
-    }
+    } catch (e) {}
   });
 
   ws.on('close', () => {
-    if (player) {
-      queue = queue.filter(p => p.id !== playerId);
-      broadcastToQueue({ type: 'queue_update', count: Math.min(queue.length, MAX_PLAYERS), max: MAX_PLAYERS });
+    if (player && currentMap) {
+      queues[currentMap] = queues[currentMap].filter(p => p.id !== playerId);
+      broadcastToQueue(currentMap, { type: 'queue_update', count: queues[currentMap].length, max: MAX_PLAYERS, map: currentMap });
     }
   });
 });
