@@ -24,10 +24,16 @@ function broadcastToQueue(msg) {
 
 function startMatch() {
   if (queue.length === 0) return;
-  const players = queue.splice(0, MAX_PLAYERS);
+
+  // Берём строго не больше MAX_PLAYERS
+  const players = queue.splice(0, Math.min(queue.length, MAX_PLAYERS));
   const realCount = players.length;
   const botsNeeded = MAX_PLAYERS - realCount;
   const matchId = Date.now().toString(36);
+
+  // Сервер сам выбирает карту
+  const maps = ['forest', 'port'];
+  const chosenMap = maps[Math.floor(Math.random() * maps.length)];
 
   const composition = [];
   players.forEach((p, i) => {
@@ -43,7 +49,7 @@ function startMatch() {
     matchId,
     composition,
     bots: botsNeeded,
-    map: 'forest'
+    map: chosenMap
   };
 
   players.forEach(p => {
@@ -52,7 +58,7 @@ function startMatch() {
     }
   });
 
-  console.log(`Match ${matchId} started with ${realCount} players + ${botsNeeded} bots`);
+  console.log(`Match ${matchId} started | players: ${realCount} | bots: ${botsNeeded} | map: ${chosenMap}`);
 }
 
 setInterval(() => {
@@ -71,14 +77,19 @@ wss.on('connection', (ws) => {
     try {
       const msg = JSON.parse(raw.toString());
       if (msg.type === 'join_queue') {
+        // Не пускаем больше MAX_PLAYERS в очередь
+        if (queue.length >= MAX_PLAYERS) {
+          ws.send(JSON.stringify({ type: 'queue_full' }));
+          return;
+        }
         player = { ws, id: playerId, nickname: msg.nickname || `Игрок${playerId}`, joinedAt: Date.now() };
         queue.push(player);
         ws.send(JSON.stringify({ type: 'queued', position: queue.length, id: playerId }));
-        broadcastToQueue({ type: 'queue_update', count: queue.length, max: MAX_PLAYERS });
-        console.log(`Player ${playerId} joined queue. Size: ${queue.length}`);
+        broadcastToQueue({ type: 'queue_update', count: Math.min(queue.length, MAX_PLAYERS), max: MAX_PLAYERS });
+        console.log(`Player ${playerId} joined. Queue: ${queue.length}`);
       } else if (msg.type === 'cancel') {
         queue = queue.filter(p => p.id !== playerId);
-        broadcastToQueue({ type: 'queue_update', count: queue.length, max: MAX_PLAYERS });
+        broadcastToQueue({ type: 'queue_update', count: Math.min(queue.length, MAX_PLAYERS), max: MAX_PLAYERS });
         ws.send(JSON.stringify({ type: 'cancelled' }));
       }
     } catch (e) {
@@ -89,7 +100,7 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     if (player) {
       queue = queue.filter(p => p.id !== playerId);
-      broadcastToQueue({ type: 'queue_update', count: queue.length, max: MAX_PLAYERS });
+      broadcastToQueue({ type: 'queue_update', count: Math.min(queue.length, MAX_PLAYERS), max: MAX_PLAYERS });
     }
   });
 });
