@@ -1,0 +1,21 @@
+REC // ZONE — DEPLOY НА RENDER
+
+1. Загрузите содержимое этого архива в корень репозитория сервера (рядом должны лежать server.js, admin.html, package.json, sw.js и manifest.webmanifest).
+2. В Render у Web Service:
+   Build Command: npm install
+   Start Command: npm start
+3. Убедитесь, что package.json содержит start: node server.js.
+4. В Environment должны быть заданы:
+   DATABASE_URL
+   JWT_SECRET (случайная строка минимум 32 символа)
+   ADMIN_USERNAME
+   ADMIN_PASSWORD (минимум 6 символов)
+5. После успешного Deploy откройте АДМИНКУ по адресу:
+   https://ВАШ-СЕРВИС.onrender.com/admin
+
+ВАЖНО:
+- Не открывайте admin.html локально через file:// и не запускайте его отдельным хостингом.
+- Страница /admin и API /admin/login, /admin/api/* работают с одного домена Render.
+  Поэтому отдельный CORS для этой админки не нужен.
+- Ссылка на документацию Render о bind-порту:
+  https://render.com/docs/web-services#port-binding
